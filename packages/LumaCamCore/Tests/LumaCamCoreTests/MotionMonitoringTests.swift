@@ -8,6 +8,70 @@ final class MotionMonitoringTests: XCTestCase {
         return result
     }
 
+    func testBothAlertsWaitForContinuousMotionAtDifferentFrameRates() {
+        for interval in [0.25, 0.5, 1.0] {
+            var tracker = MotionActivityTracker(minimumMotionDuration: 3)
+            _ = feed(&tracker, motion: false, from: 0, through: 60)
+            for tick in 0..<Int(3 / interval) {
+                let result = tracker.observe(motion: true, at: 60.25 + Double(tick) * interval)
+                XCTAssertEqual(result.intensity, 0)
+                XCTAssertFalse(result.shouldChime)
+            }
+            let qualified = tracker.observe(motion: true, at: 63.25)
+            XCTAssertEqual(qualified.intensity, 0.12, accuracy: 0.001)
+            XCTAssertTrue(qualified.shouldChime)
+            XCTAssertFalse(tracker.observe(motion: true, at: 63.5).shouldChime)
+            XCTAssertEqual(feed(&tracker, motion: true, from: 63.75, through: 73.25).intensity, 1, accuracy: 0.001)
+        }
+    }
+
+    func testBriefFlashesAndRepeatedBurstsDoNotAccumulateOrConsumeArmedChime() {
+        var tracker = MotionActivityTracker(minimumMotionDuration: 3)
+        _ = feed(&tracker, motion: false, from: 0, through: 60)
+        for start in stride(from: 60.25, through: 75.25, by: 3) {
+            let burst = feed(&tracker, motion: true, from: start, through: start + 2.5)
+            XCTAssertEqual(burst.intensity, 0)
+            XCTAssertFalse(burst.shouldChime)
+            XCTAssertEqual(tracker.observe(motion: false, at: start + 2.75).intensity, 0)
+        }
+        XCTAssertEqual(feed(&tracker, motion: true, from: 78.25, through: 81).intensity, 0)
+        let qualified = tracker.observe(motion: true, at: 81.25)
+        XCTAssertGreaterThan(qualified.intensity, 0)
+        XCTAssertTrue(qualified.shouldChime, "Rejected dust must not consume the armed chime")
+        _ = feed(&tracker, motion: false, from: 81.5, through: 90)
+        XCTAssertFalse(feed(&tracker, motion: true, from: 90.25, through: 93.25).shouldChime)
+        _ = feed(&tracker, motion: false, from: 93.5, through: 153.5)
+        XCTAssertTrue(feed(&tracker, motion: true, from: 153.75, through: 156.75).shouldChime)
+    }
+
+    func testGapsClockReversalAndResetDiscardPendingMotionAndQuiet() {
+        for restart in [5.0, -1.0] {
+            var tracker = MotionActivityTracker(minimumMotionDuration: 3)
+            _ = feed(&tracker, motion: true, from: 0, through: 2.75)
+            XCTAssertEqual(tracker.observe(motion: true, at: restart).intensity, 0)
+            XCTAssertEqual(tracker.minimumMotionDuration, 3)
+        }
+        var tracker = MotionActivityTracker(minimumMotionDuration: 3)
+        _ = feed(&tracker, motion: false, from: 0, through: 60)
+        _ = feed(&tracker, motion: true, from: 60.25, through: 63)
+        tracker.reset()
+        XCTAssertEqual(feed(&tracker, motion: true, from: 63.25, through: 66).intensity, 0)
+        XCTAssertFalse(tracker.observe(motion: true, at: 66.25).shouldChime)
+        XCTAssertEqual(tracker.observe(motion: true, at: .nan).intensity, 0)
+        XCTAssertEqual(tracker.observe(motion: true, at: 70).intensity, 0)
+    }
+
+    func testConfirmedAlertFadesWhileNextBurstMustQualifyAgain() {
+        var tracker = MotionActivityTracker(minimumMotionDuration: 3)
+        let peak = feed(&tracker, motion: true, from: 0, through: 6).intensity
+        XCTAssertGreaterThan(peak, 0.12)
+        _ = tracker.observe(motion: false, at: 6.25)
+        XCTAssertEqual(tracker.observe(motion: true, at: 6.5).intensity, peak, accuracy: 0.001)
+        XCTAssertLessThan(feed(&tracker, motion: true, from: 6.75, through: 9.25).intensity, peak)
+        XCTAssertFalse(tracker.observe(motion: true, at: 9.5).shouldChime)
+        XCTAssertEqual(feed(&tracker, motion: false, from: 9.75, through: 15.5).intensity, 0)
+    }
+
     func testSyntheticFramesRejectStillNoiseAndGlobalBrightnessButDetectObject() {
         var detector = MotionFrameDetector()
         let still = [UInt8](repeating: 80, count: 64 * 36)
@@ -27,7 +91,7 @@ final class MotionMonitoringTests: XCTestCase {
 
     func testSustainedMotionRampsOverTenSecondsAtDifferentFrameRates() {
         for interval in [0.25, 0.5, 1.0] {
-            var activity = MotionActivityTracker()
+            var activity = MotionActivityTracker(minimumMotionDuration: 0)
             XCTAssertEqual(activity.observe(motion: true, at: 0).intensity, 0.12, accuracy: 0.001)
             var last = 0.12
             for tick in 1...Int(10 / interval) {
@@ -41,7 +105,7 @@ final class MotionMonitoringTests: XCTestCase {
     }
 
     func testBriefMotionStaysGentleThenFadesGradually() {
-        var activity = MotionActivityTracker()
+        var activity = MotionActivityTracker(minimumMotionDuration: 0)
         let brief = feed(&activity, motion: true, from: 0, through: 0.25).intensity
         XCTAssertLessThan(brief, 0.2)
         XCTAssertEqual(feed(&activity, motion: false, from: 0.5, through: 1.25).intensity, brief, accuracy: 0.001)
@@ -53,7 +117,7 @@ final class MotionMonitoringTests: XCTestCase {
     }
 
     func testRepeatedShortPausesPreserveButDoNotBuildActivity() {
-        var activity = MotionActivityTracker()
+        var activity = MotionActivityTracker(minimumMotionDuration: 0)
         let before = feed(&activity, motion: true, from: 0, through: 4).intensity
         _ = feed(&activity, motion: false, from: 4.25, through: 4.75)
         let after = activity.observe(motion: true, at: 5).intensity
@@ -65,7 +129,7 @@ final class MotionMonitoringTests: XCTestCase {
     }
 
     func testQuietChimeRequiresContinuousObservationsAndRearmsAfterSixtySeconds() {
-        var activity = MotionActivityTracker()
+        var activity = MotionActivityTracker(minimumMotionDuration: 0)
         XCTAssertFalse(activity.observe(motion: true, at: 0).shouldChime)
         _ = feed(&activity, motion: false, from: 0.25, through: 59.75)
         XCTAssertFalse(activity.observe(motion: true, at: 60).shouldChime)
@@ -127,6 +191,14 @@ final class MotionMonitoringTests: XCTestCase {
         let name = UUID().uuidString
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
+        XCTAssertEqual(MotionActivityTracker().minimumMotionDuration, 3)
+        XCTAssertEqual(MotionMonitoringSettings.minimumDurationSeconds(in: defaults), 3)
+        for (stored, expected) in [(0, 0), (7, 7), (-1, 0), (99, 30)] {
+            defaults.set(stored, forKey: MotionMonitoringSettings.durationKey)
+            XCTAssertEqual(MotionMonitoringSettings.minimumDurationSeconds(in: defaults), expected)
+        }
+        XCTAssertEqual(MotionActivityTracker(minimumMotionDuration: .infinity).minimumMotionDuration, 3)
+        XCTAssertEqual(MotionActivityTracker(minimumMotionDuration: -1).minimumMotionDuration, 0)
         XCTAssertTrue(MotionMonitoringSettings.isEnabled(in: defaults))
         XCTAssertFalse(MotionMonitoringSettings.isChimeEnabled(in: defaults))
         defaults.set(false, forKey: MotionMonitoringSettings.enabledKey)
