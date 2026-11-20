@@ -41,6 +41,14 @@ public struct MotionFrameDetector: Sendable {
 public struct MotionActivity: Sendable {
     public let intensity: Double
     public let shouldChime: Bool
+    /// True only for a fresh observation that meets the continuous-motion requirement.
+    public let isQualifiedMotion: Bool
+
+    public init(intensity: Double, shouldChime: Bool, isQualifiedMotion: Bool = false) {
+        self.intensity = intensity
+        self.shouldChime = shouldChime
+        self.isQualifiedMotion = isQualifiedMotion
+    }
 }
 
 /// Monotonic seconds are supplied by the caller, making timing independent of frame rate.
@@ -67,7 +75,7 @@ public struct MotionActivityTracker: Sendable {
     }
 
     public mutating func observe(motion: Bool, at time: Double) -> MotionActivity {
-        guard time.isFinite else { reset(); return MotionActivity(intensity: 0, shouldChime: false) }
+        guard time.isFinite else { reset(); return MotionActivity(intensity: 0, shouldChime: false, isQualifiedMotion: false) }
         // Missing frames cannot establish sustained motion or the quiet interval needed for a chime.
         if let lastObservation, time < lastObservation || time - lastObservation > 2 { reset() }
         let elapsed = lastObservation.map { max(0, time - $0) } ?? 0
@@ -79,7 +87,7 @@ public struct MotionActivityTracker: Sendable {
             // Every observed quiet sample restarts qualification. Rejected flashes never build
             // border strength or consume an armed chime; an earlier alert may still be fading.
             guard let candidateStart, time - candidateStart >= minimumMotionDuration else {
-                return MotionActivity(intensity: fadingIntensity(at: time), shouldChime: false)
+                return MotionActivity(intensity: fadingIntensity(at: time), shouldChime: false, isQualifiedMotion: false)
             }
             let chime = !confirmed && chimeArmed
             if !confirmed {
@@ -91,12 +99,12 @@ public struct MotionActivityTracker: Sendable {
                 peak = min(1, peak + 0.88 * elapsed / 10)
             }
             lastMotion = time
-            return MotionActivity(intensity: peak, shouldChime: chime)
+            return MotionActivity(intensity: peak, shouldChime: chime, isQualifiedMotion: true)
         }
         candidateStart = nil
         confirmed = false
         if quietStart == nil { quietStart = time }
-        return MotionActivity(intensity: fadingIntensity(at: time), shouldChime: false)
+        return MotionActivity(intensity: fadingIntensity(at: time), shouldChime: false, isQualifiedMotion: false)
     }
 }
 

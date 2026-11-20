@@ -1,4 +1,5 @@
 import XCTest
+import Testing
 @testable import LumaCamCore
 
 final class MotionMonitoringTests: XCTestCase {
@@ -203,5 +204,21 @@ final class MotionMonitoringTests: XCTestCase {
         XCTAssertFalse(MotionMonitoringSettings.isChimeEnabled(in: defaults))
         defaults.set(false, forKey: MotionMonitoringSettings.enabledKey)
         XCTAssertFalse(MotionMonitoringSettings.isEnabled(in: defaults))
+    }
+}
+
+@Suite("Qualified motion observations")
+struct QualifiedMotionObservationTests {
+    @Test func fadingActivityDoesNotCountAsFreshMotion() {
+        var tracker = MotionActivityTracker(minimumMotionDuration: 1)
+        #expect(!tracker.observe(motion: true, at: 0).isQualifiedMotion)
+        #expect(tracker.observe(motion: true, at: 1).isQualifiedMotion)
+        let quiet = tracker.observe(motion: false, at: 1.25)
+        #expect(quiet.intensity > 0)
+        #expect(!quiet.isQualifiedMotion)
+        let candidate = tracker.observe(motion: true, at: 1.5)
+        #expect(candidate.intensity > 0)
+        #expect(!candidate.isQualifiedMotion)
+        #expect(tracker.observe(motion: true, at: 2.5).isQualifiedMotion)
     }
 }
