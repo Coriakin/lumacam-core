@@ -302,17 +302,18 @@ final class NativeRTSPControlPlaneExecutor: @unchecked Sendable {
             )
             return preferredURL
         } catch let error as PlaybackError {
-            guard preferredURL != context.endpointURL else {
+            let fallbackURL = preferredURL == context.endpointURL ? selectedTrack.controlURL : context.endpointURL
+            guard fallbackURL != preferredURL else {
                 throw error
             }
 
             _ = try await perform(
                 method: .play,
-                requestURL: context.endpointURL,
+                requestURL: fallbackURL,
                 additionalHeaders: [RTSPHeader("Range", "npt=0.000-")],
                 body: nil
             )
-            return context.endpointURL
+            return fallbackURL
         }
     }
 

@@ -145,9 +145,9 @@ public enum SDPTrackSelector {
         sessionControl: String?,
         baseRTSPURL: URL
     ) throws -> URL {
+        // A session-level wildcard inherits the base URL for aggregate PLAY.
         if let sessionControl,
-           !sessionControl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           sessionControl.trimmingCharacters(in: .whitespacesAndNewlines) != "*" {
+           !sessionControl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return try resolveControlURL(
                 mediaControl: sessionControl,
                 sessionControl: nil,
@@ -155,11 +155,9 @@ public enum SDPTrackSelector {
             )
         }
 
-        return try resolveControlURL(
-            mediaControl: mediaControl,
-            sessionControl: sessionControl,
-            baseRTSPURL: baseRTSPURL
-        )
+        // Some servers omit aggregate control but still require PLAY on the session.
+        // Track-only cameras are handled by the control plane's PLAY fallback.
+        return baseRTSPURL
     }
 
     public static func parseSPropParameterSets(from fmtp: SDPFmtpAttribute?) throws -> [String] {
